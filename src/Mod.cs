@@ -79,6 +79,7 @@ public sealed class Mod : MelonMod
 
     public override void OnUpdate()
     {
+        Deferred.Run();
         MarketClock.Update();
         Menu.Update();
     }

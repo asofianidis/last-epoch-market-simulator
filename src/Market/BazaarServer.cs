@@ -197,7 +197,7 @@ internal static class BazaarServer
         // Take the item first: if that fails nothing has been charged.
         container.Clear();
         if (container.HasContent()) return Fail(BazaarOperationError.LISTING_FAILED_GENERIC);
-        if (favor > 0) mg.TrySpendFavor(favor, true);
+        if (favor > 0) Deferred.Enqueue($"charge {favor} favor to list {facts.Name}", () => GameAccess.MerchantsGuild()?.TrySpendFavor(favor, true));
 
         var listing = new StoredListing
         {
@@ -241,7 +241,7 @@ internal static class BazaarServer
         if (favor > 0 && (mg == null || !mg.CanAffordFavorCost(favor))) return Fail(BazaarOperationError.NOT_ENOUGH_FAVOR);
 
         if (!GameAccess.GiveToInventory(item)) return Fail(BazaarOperationError.NO_FREE_SPACE);
-        if (favor > 0) mg.TrySpendFavor(favor, false);
+        if (favor > 0) Deferred.Enqueue($"charge {favor} favor to unlist {listing.Facts.Name}", () => GameAccess.MerchantsGuild()?.TrySpendFavor(favor, false));
 
         MarketStore.Remove(listing);
         Mod.Log.Msg($"Unlisted {listing.Facts.Name}; it is back in your inventory.");
@@ -263,11 +263,17 @@ internal static class BazaarServer
         long payout = Math.Max(0, listing.SoldForGold - tax);
         if ((long)gold.value + payout > int.MaxValue) return Fail(BazaarOperationError.TOO_MUCH_GOLD_TO_REDEEM);
 
-        gold.modifyGold((int)payout);
+        int amount = (int)payout;
+        Deferred.Enqueue($"pay {amount:N0} gold for {listing.Facts.Name}", () =>
+        {
+            var tracker = GameAccess.Gold();
+            if (tracker == null) throw new InvalidOperationException("the player's gold tracker wasn't found");
+            tracker.modifyGold(amount);
+        });
         listing.State = (int)BazaarItemState.Redeemed;
         MarketStore.Data.LifetimeGoldEarned += payout;
         MarketStore.MarkDirty();
-        Mod.Log.Msg($"Redeemed {payout:N0} gold for {listing.Facts.Name} (tax {tax:N0}).");
+        Mod.Log.Msg($"Redeeming {payout:N0} gold for {listing.Facts.Name} (tax {tax:N0}).");
         return Ok();
     }
 
@@ -300,8 +306,12 @@ internal static class BazaarServer
         item.RefreshIDAndValues();
 
         if (!GameAccess.GiveToInventory(item)) return Fail(BazaarOperationError.NO_FREE_SPACE);
-        gold.modifyGold(-(int)listing.Price);
-        if (favor > 0) mg.TrySpendFavor(favor, true);
+        int price = (int)listing.Price;
+        Deferred.Enqueue($"charge {price:N0} gold and {favor} favor for {listing.Facts.Name}", () =>
+        {
+            GameAccess.Gold()?.modifyGold(-price);
+            if (favor > 0) GameAccess.MerchantsGuild()?.TrySpendFavor(favor, true);
+        });
 
         MarketStore.Remove(listing);
         MarketStore.Data.LifetimeGoldSpent += listing.Price;
