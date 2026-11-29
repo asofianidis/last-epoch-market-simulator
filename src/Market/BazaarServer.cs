@@ -38,6 +38,7 @@ internal static class BazaarServer
             response = Fail(BazaarOperationError.SERVICE_ERROR);
         }
         MarketStore.SaveIfDirty();
+        Diagnostics.Step($"server answered {response.Type}");
         return new BazaarResponse(response.Type, response.Data);
     }
 
@@ -63,6 +64,8 @@ internal static class BazaarServer
     private static Response Handle(BazaarRequestType type, byte[] data)
     {
         Mod.FirstUse("Bazaar." + type, $"{data.Length} bytes");
+        if (type is BazaarRequestType.REDEEM_LISTING or BazaarRequestType.BUY_ITEM or BazaarRequestType.UNLIST_ITEM or BazaarRequestType.LIST_ITEM)
+            Diagnostics.Watch(type.ToString());
         return type switch
         {
             BazaarRequestType.GET_ITEMS => QueryMarket(data),
@@ -253,15 +256,22 @@ internal static class BazaarServer
         var pair = ItemVersionPair.FromByteArray(data);
         var listing = pair != null ? MarketStore.Find(System.Guid.Parse(pair.Id.ToString())) : null;
         if (listing == null || !listing.PlayerOwned) return Fail(BazaarOperationError.SERVICE_ERROR);
-        if (listing.State == (int)BazaarItemState.Redeemed) return Fail(BazaarOperationError.ALREADY_REDEEMED);
-        if (listing.State != (int)BazaarItemState.Sold) return Fail(BazaarOperationError.NOT_SOLD);
+        var error = RedeemListing(listing);
+        return error.HasValue ? Fail(error.Value) : Ok();
+    }
+
+    /// <summary>Pays out a sold listing. Shared by the Bazaar's redeem button and the F6 menu. Null on success.</summary>
+    internal static BazaarOperationError? RedeemListing(StoredListing listing)
+    {
+        if (listing.State == (int)BazaarItemState.Redeemed) return BazaarOperationError.ALREADY_REDEEMED;
+        if (listing.State != (int)BazaarItemState.Sold) return BazaarOperationError.NOT_SOLD;
 
         var gold = GameAccess.Gold();
-        if (gold == null) return Fail(BazaarOperationError.SERVICE_ERROR);
+        if (gold == null) return BazaarOperationError.SERVICE_ERROR;
 
         long tax = Settings.ChargeListingTax.Value ? BazaarConstants.GetBazaarListingTax(listing.SoldForGold) : 0;
         long payout = Math.Max(0, listing.SoldForGold - tax);
-        if ((long)gold.value + payout > int.MaxValue) return Fail(BazaarOperationError.TOO_MUCH_GOLD_TO_REDEEM);
+        if ((long)gold.value + payout > int.MaxValue) return BazaarOperationError.TOO_MUCH_GOLD_TO_REDEEM;
 
         int amount = (int)payout;
         Deferred.Enqueue($"pay {amount:N0} gold for {listing.Facts.Name}", () =>
@@ -269,12 +279,30 @@ internal static class BazaarServer
             var tracker = GameAccess.Gold();
             if (tracker == null) throw new InvalidOperationException("the player's gold tracker wasn't found");
             tracker.modifyGold(amount);
+            listing.PaidOut = true;
+            MarketStore.Save();
         });
         listing.State = (int)BazaarItemState.Redeemed;
         MarketStore.Data.LifetimeGoldEarned += payout;
         MarketStore.MarkDirty();
         Mod.Log.Msg($"Redeeming {payout:N0} gold for {listing.Facts.Name} (tax {tax:N0}).");
-        return Ok();
+        return null;
+    }
+
+    /// <summary>Redeems every sold listing without going through the Bazaar screen. Returns a message for the menu.</summary>
+    internal static string RedeemAll()
+    {
+        var sold = MarketStore.Player.Where(l => l.State == (int)BazaarItemState.Sold).ToList();
+        if (sold.Count == 0) return "Nothing to redeem.";
+        int done = 0;
+        foreach (var l in sold)
+        {
+            var error = RedeemListing(l);
+            if (error.HasValue) return $"Redeemed {done} of {sold.Count}; stopped: {error.Value}.";
+            done++;
+        }
+        MarketStore.Save();
+        return $"Redeemed {done} sold item(s); the gold arrives next frame.";
     }
 
     // --- Buying --------------------------------------------------------------------------------------

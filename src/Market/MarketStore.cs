@@ -53,6 +53,8 @@ public sealed class StoredListing
     public double ListedAtMarketHour { get; set; }
     public long? SoldAtUnix { get; set; }
     public long SoldForGold { get; set; }
+    /// <summary>Set once the gold for a redeemed sale has actually been added to the player.</summary>
+    public bool PaidOut { get; set; }
 
     // Automatic price lowering, set by the player when listing.
     public int? LowerType { get; set; }
@@ -109,6 +111,13 @@ internal static class MarketStore
                 Data = JsonSerializer.Deserialize<MarketData>(File.ReadAllText(FilePath), Json) ?? new MarketData();
                 double away = Math.Clamp((NowUnix - Data.LastSavedUnix) / 3600.0, 0, MaxCatchUpHours);
                 PendingCatchUpHours = away;
+
+                // A redeem whose gold never arrived (the game closed or crashed first) can be redeemed again.
+                foreach (var l in Data.Listings.Where(l => l.PlayerOwned && l.State == 4 && !l.PaidOut))
+                {
+                    l.State = 2;
+                    Mod.Log.Msg($"{l.Facts.Name}: its gold was never paid out, so it can be redeemed again.");
+                }
                 Mod.Log.Msg($"Market loaded: {Data.Listings.Count} listings ({Player.Count()} yours), {away:0.#} market hours passed while the game was closed.");
             }
             else Mod.Log.Msg("No saved market yet; stalls fill when first opened.");

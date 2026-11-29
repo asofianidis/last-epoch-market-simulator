@@ -180,6 +180,11 @@ internal static class Menu
         var d = MarketStore.Data;
         GUI.Label(new Rect(x, y, w, RowHeight), $"Your listings: {selling} for sale, {toRedeem} sold and waiting to be redeemed");
         y += RowHeight;
+        if (toRedeem > 0)
+        {
+            if (GUI.Button(new Rect(x, y, w, RowHeight), $"Redeem all sold items ({toRedeem})")) _status = BazaarServer.RedeemAll();
+            y += RowHeight + 2f;
+        }
         GUI.Label(new Rect(x, y, w, RowHeight), $"Lifetime: {d.LifetimeItemsSold} sold, {d.LifetimeGoldEarned:N0} gold earned, {d.LifetimeItemsBought} bought");
         y += RowHeight;
 

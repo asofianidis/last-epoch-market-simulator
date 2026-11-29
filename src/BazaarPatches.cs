@@ -23,6 +23,7 @@ internal static class SendBazaarRequestPatch
     {
         if (!Mod.Active) return true;
         __result = new UniTask<BazaarResponse>(BazaarServer.Answer(requestType, data?.ToArray()));
+        Diagnostics.Step("answer handed back to the game");
         return false;
     }
 }
