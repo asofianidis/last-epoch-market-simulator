@@ -49,13 +49,69 @@ internal static class NpcMarket
         }
         if (added < missing)
         {
-            string generator = Il2Cpp.GenerateItems.instance == null ? "missing" : "found";
+            string generator = GameAccess.Generator() == null ? "missing" : "found";
             Mod.Log.Warning($"Stall {stall}: only {added} of {missing} items could be rolled. " +
                 $"{noItem} rolls gave no item (item generator {generator}), {wrongStall} belonged at another stall (last: {lastWrong}).");
         }
     }
 
     private const int NoItem = -2;
+    // Background stocking gives up on a stall for a while after this many failed rolls in a row.
+    private const int BackgroundMissLimit = 20;
+    private const float BackgroundRetrySeconds = 30f;
+
+    private static int _backgroundMisses;
+    private static float _backgroundPausedUntil;
+    private static bool? _loggedGenerator;
+
+    /// <summary>
+    /// Rolls one item per frame for the emptiest stall, whenever the game's item generator is available.
+    /// Stalls then fill up wherever you play, even if the Bazaar scene has no generator of its own.
+    /// </summary>
+    internal static void PauseBackground() => _backgroundPausedUntil = UnityEngine.Time.unscaledTime + BackgroundRetrySeconds;
+
+    internal static void BackgroundStock()
+    {
+        if (UnityEngine.Time.unscaledTime < _backgroundPausedUntil) return;
+
+        bool available = GameAccess.Generator() != null;
+        if (_loggedGenerator != available)
+        {
+            _loggedGenerator = available;
+            Mod.Log.Msg(available ? "Item generator found: stocking the stalls in the background." : "No item generator in this scene; stalls are stocked when one is available.");
+        }
+        if (!available)
+        {
+            _backgroundPausedUntil = UnityEngine.Time.unscaledTime + 5f;
+            return;
+        }
+
+        var counts = MarketStore.Npc.Where(l => l.State == (int)BazaarItemState.Unsold).GroupBy(l => l.Facts.Stall).ToDictionary(g => g.Key, g => g.Count());
+        var stall = ((BazaarStallType[])Enum.GetValues(typeof(BazaarStallType)))
+            .Select(s => (Stall: s, Count: counts.TryGetValue((int)s, out int c) ? c : 0))
+            .Where(x => x.Count < Settings.StallSize)
+            .OrderBy(x => x.Count)
+            .Select(x => (BazaarStallType?)x.Stall)
+            .FirstOrDefault();
+        if (stall == null) return;
+
+        var listing = TryCreate(stall.Value, out int rolledStall);
+        if (listing == null)
+        {
+            if (++_backgroundMisses >= BackgroundMissLimit)
+            {
+                Mod.Log.Warning($"Background stocking paused: {BackgroundMissLimit} rolls in a row failed for {stall.Value} (last result: {(rolledStall == NoItem ? "no item" : "item for another stall")}).");
+                _backgroundMisses = 0;
+                _backgroundPausedUntil = UnityEngine.Time.unscaledTime + BackgroundRetrySeconds;
+            }
+            return;
+        }
+
+        _backgroundMisses = 0;
+        MarketStore.Data.Listings.Add(listing);
+        MarketStore.MarkDirty();
+        Mod.FirstUse("BackgroundStock", $"first item rolled for {stall.Value}");
+    }
 
     private static StoredListing TryCreate(BazaarStallType stall, out int rolledStall)
     {

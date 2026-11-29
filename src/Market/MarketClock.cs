@@ -39,6 +39,13 @@ internal static class MarketClock
             Advance(away);
         }
 
+        try { NpcMarket.BackgroundStock(); }
+        catch (Exception ex)
+        {
+            Mod.Log.Error($"Background stocking failed, retrying in 30 seconds: {ex}");
+            NpcMarket.PauseBackground();
+        }
+
         _sinceTick += Time.unscaledDeltaTime;
         if (_sinceTick < TickSeconds) return;
         double hours = _sinceTick / 3600.0 * Settings.MarketSpeed;

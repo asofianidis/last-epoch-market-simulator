@@ -200,10 +200,26 @@ internal static class GameAccess
         }
     }
 
+    private static GenerateItems _generator;
+
+    /// <summary>
+    /// The game's item generator. Its static instance field is empty in some scenes (the Bazaar among them),
+    /// so the scene is searched as a fallback, and the result kept until it's destroyed.
+    /// </summary>
+    internal static GenerateItems Generator()
+    {
+        if (_generator != null) return _generator;
+        var fromStatic = GenerateItems.instance;
+        _generator = fromStatic != null
+            ? fromStatic
+            : UnityEngine.Object.FindAnyObjectByType<GenerateItems>(FindObjectsInactive.Include);
+        return _generator;
+    }
+
     /// <summary>Rolls one item that belongs at this stall with the game's own generator. Null when the game isn't ready.</summary>
     internal static ItemDataUnpacked RollStallItem(BazaarStallType stall, Random rng)
     {
-        var generator = GenerateItems.instance;
+        var generator = Generator();
         if (generator == null || !TryLoadCatalog()) return null;
 
         var baseTypes = stall.GetStallBaseTypes();
