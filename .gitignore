@@ -1,0 +1,9 @@
+bin/
+obj/
+*.user
+.vs/
+.idea/
+# Never commit game or loader binaries
+*.dll
+!/lib/.gitkeep
+/decomp/
