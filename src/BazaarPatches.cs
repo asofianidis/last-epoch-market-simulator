@@ -72,6 +72,9 @@ internal static class BazaarPanelOpenPatch
                 return true;
             }
 
+            step = "gold";
+            BazaarUiGoldPatch.EnsureGoldTracker(ui);
+
             step = "configure";
             ui.Configure(stall);
             Mod.FirstUse("BazaarPanel", "opened offline");
@@ -95,6 +98,40 @@ internal static class BazaarPanelOpenPatch
         catch
         {
             return false;
+        }
+    }
+}
+
+/// <summary>
+/// Online, the Bazaar UI is given the player's gold tracker during network player setup; offline it never
+/// is, so every listing crashed while checking whether you can afford it (ListingUI.UpdateGoldAndFavorText)
+/// and the stalls showed nothing. This hands it the local player's tracker before the UI subscribes to it.
+/// </summary>
+[HarmonyPatch(typeof(BazaarUI), nameof(BazaarUI.OnEnable))]
+internal static class BazaarUiGoldPatch
+{
+    private static void Prefix(BazaarUI __instance)
+    {
+        if (Mod.Active) EnsureGoldTracker(__instance);
+    }
+
+    internal static void EnsureGoldTracker(BazaarUI ui)
+    {
+        try
+        {
+            if (ui == null || ui.GoldTracker != null) return;
+            var gold = GameAccess.Gold();
+            if (gold == null)
+            {
+                Mod.Log.Warning("The Bazaar has no gold tracker and the player's wasn't found; listings may not show.");
+                return;
+            }
+            ui.GoldTracker = gold;
+            Mod.FirstUse("BazaarGoldTracker", "gave the Bazaar UI the player's gold tracker");
+        }
+        catch (Exception ex)
+        {
+            Mod.Log.Error($"Setting the Bazaar's gold tracker failed: {ex.GetBaseException().Message}");
         }
     }
 }
