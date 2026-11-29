@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using HarmonyLib;
 using Il2Cpp;
+using Il2CppCysharp.Threading.Tasks;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppLE.Services.Bazaar;
 using Il2CppLE.UI.PanelSystem;
@@ -10,16 +11,17 @@ using MarketSimulator.Market;
 namespace MarketSimulator;
 
 /// <summary>
-/// Offline, Bazaar requests go to the local "server", whose handler is empty, so they time out.
-/// This hands them to the simulated market instead. Online play is never touched.
+/// Offline, BazaarClientService.SendBazaarRequest checks the online flag and immediately answers every
+/// request with SERVICE_ERROR. This answers from the simulated market instead, as an already-finished task.
+/// Online play is never touched.
 /// </summary>
-[HarmonyPatch(typeof(PlayerSync), nameof(PlayerSync.SendBazaarRequest))]
+[HarmonyPatch(typeof(BazaarClientService), nameof(BazaarClientService.SendBazaarRequest))]
 internal static class SendBazaarRequestPatch
 {
-    private static bool Prefix(ushort requestId, BazaarRequestType requestType, Il2CppStructArray<byte> data)
+    private static bool Prefix(BazaarRequestType requestType, Il2CppStructArray<byte> data, ref UniTask<BazaarResponse> __result)
     {
         if (!Mod.Active) return true;
-        BazaarServer.Receive(requestId, requestType, data?.ToArray());
+        __result = new UniTask<BazaarResponse>(BazaarServer.Answer(requestType, data?.ToArray()));
         return false;
     }
 }

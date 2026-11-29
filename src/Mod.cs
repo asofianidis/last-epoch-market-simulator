@@ -79,7 +79,6 @@ public sealed class Mod : MelonMod
 
     public override void OnUpdate()
     {
-        BazaarServer.DeliverPendingResponses();
         MarketClock.Update();
         Menu.Update();
     }
