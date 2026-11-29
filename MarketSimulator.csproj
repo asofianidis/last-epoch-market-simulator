@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>MarketSimulator</AssemblyName>
+    <RootNamespace>MarketSimulator</RootNamespace>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <Version>0.1.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- Override on the command line: dotnet build -p:GameDir="D:\SteamLibrary\steamapps\common\Last Epoch" -->
+    <GameDir Condition="'$(GameDir)' == '' And Exists('$(HOME)/snap/steam/common/.local/share/Steam/steamapps/common/Last Epoch')">$(HOME)/snap/steam/common/.local/share/Steam/steamapps/common/Last Epoch</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' And Exists('$(HOME)/.local/share/Steam/steamapps/common/Last Epoch')">$(HOME)/.local/share/Steam/steamapps/common/Last Epoch</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Last Epoch</GameDir>
+    <ML>$(GameDir)/MelonLoader/net6/</ML>
+    <DeployToMods Condition="'$(DeployToMods)' == ''">true</DeployToMods>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src\**\*.cs" />
+    <Reference Include="$(ML)MelonLoader.dll" Private="false" />
+    <Reference Include="$(ML)0Harmony.dll" Private="false" />
+    <Reference Include="$(ML)Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(ML)Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(ML)Mono.Cecil.dll" Private="false" />
+    <Reference Include="$(GameDir)/MelonLoader/Il2CppAssemblies/*.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="DeployMod" AfterTargets="Build" Condition="'$(DeployToMods)' == 'true'">
+    <MakeDir Directories="$(GameDir)/Mods" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameDir)/Mods" />
+  </Target>
+</Project>
