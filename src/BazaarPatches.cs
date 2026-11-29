@@ -5,6 +5,7 @@ using Il2Cpp;
 using Il2CppCysharp.Threading.Tasks;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Il2CppLE.Services.Bazaar;
+using Il2CppLE.UI.Bazaar;
 using Il2CppLE.UI.PanelSystem;
 using MarketSimulator.Market;
 
@@ -37,6 +38,7 @@ internal static class BazaarPanelOpenPatch
     private static bool Prefix(BazaarPanel __instance, BazaarPanelOpenData data)
     {
         if (!Mod.Active) return true;
+        string step = "membership";
         try
         {
             if (GameAccess.MerchantsGuild() == null)
@@ -52,15 +54,34 @@ internal static class BazaarPanelOpenPatch
                 return true;
             }
 
+            step = "service";
             BazaarServer.EnsureClientService();
-            var stall = data != null ? data.StallType : new Il2CppSystem.Nullable<BazaarStallType>();
-            __instance.BazaarUI.Configure(stall);
+
+            step = "stall";
+            var stall = new Il2CppSystem.Nullable<BazaarStallType>();
+            if (data != null)
+            {
+                var requested = data.StallType;
+                if (requested != null && requested.HasValue) stall = new Il2CppSystem.Nullable<BazaarStallType>(requested.Value);
+            }
+
+            step = "ui";
+            var ui = __instance.BazaarUI ?? __instance.GetComponentInChildren<BazaarUI>(true);
+            if (ui == null)
+            {
+                Mod.Log.Error("Opening the Bazaar offline failed: the panel has no Bazaar UI yet.");
+                return true;
+            }
+
+            step = "configure";
+            ui.Configure(stall);
             Mod.FirstUse("BazaarPanel", "opened offline");
+            Mod.Log.Msg($"Bazaar opened offline at {(stall.HasValue ? stall.Value.ToString() : "no stall")}.");
             return false;
         }
         catch (Exception ex)
         {
-            Mod.Log.Error($"Opening the Bazaar offline failed, falling back to the game: {ex.GetBaseException().Message}");
+            Mod.Log.Error($"Opening the Bazaar offline failed at step '{step}', falling back to the game: {ex}");
             return true;
         }
     }

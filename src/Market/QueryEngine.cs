@@ -20,9 +20,10 @@ internal static class QueryEngine
 
     internal sealed record Page(List<StoredListing> Items, int CurrentPage, int TotalPages, int TotalListings);
 
-    internal static Page Run(IEnumerable<StoredListing> source, QueryItemsRequestData q)
+    /// <param name="stalls">The stalls being browsed, or null for no stall filter.</param>
+    internal static Page Run(IEnumerable<StoredListing> source, QueryItemsRequestData q, ICollection<int> stalls = null)
     {
-        var filtered = source.Where(l => Matches(l, q));
+        var filtered = source.Where(l => (stalls == null || stalls.Contains(l.Facts.Stall)) && Matches(l, q));
 
         var sorting = q.Sorting;
         filtered = (sorting != null && sorting.HasValue ? sorting.Value : SortingSelection.NEWEST_FIRST) switch
@@ -46,8 +47,6 @@ internal static class QueryEngine
     private static bool Matches(StoredListing l, QueryItemsRequestData q)
     {
         var f = l.Facts;
-
-        if (Has(q.stallType, out var stall) && f.Stall != (int)stall) return false;
 
         var itemTypes = q.ItemTypes;
         if (itemTypes != null && itemTypes.Length > 0 && !itemTypes.Contains(f.BaseType)) return false;

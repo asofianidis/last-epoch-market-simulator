@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Il2Cpp;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -84,11 +85,76 @@ internal static class BazaarServer
         var q = data.Length > 0 ? QueryItemsRequestData.FromByteArray(data) : null;
         if (q == null) return Fail(BazaarOperationError.SERVICE_ERROR);
 
-        if (q.stallType != null && q.stallType.HasValue) NpcMarket.Restock(q.stallType.Value);
+        var stalls = TargetStalls(q, data);
+        if (stalls != null)
+        {
+            foreach (int stall in stalls) NpcMarket.Restock((BazaarStallType)stall);
+        }
 
         // Your own listings show in the market too, as they do online.
-        var page = QueryEngine.Run(MarketStore.Data.Listings.Where(l => l.State == (int)BazaarItemState.Unsold), q);
+        var page = QueryEngine.Run(MarketStore.Data.Listings.Where(l => l.State == (int)BazaarItemState.Unsold), q, stalls);
+
+        string stallText = stalls == null ? "any stall" : string.Join(",", stalls.Select(s => ((BazaarStallType)s).ToString()));
+        if (_queriesLogged < QueriesToLog || page.TotalListings == 0)
+        {
+            _queriesLogged++;
+            Mod.Log.Msg($"Search at {stallText}: {page.TotalListings} results. Request: {RequestText(data)}");
+        }
         return Ok(Pack(page));
+    }
+
+    private const int QueriesToLog = 3;
+    private static int _queriesLogged;
+
+    /// <summary>
+    /// The stalls a search is for. The request's stallType field is used when present; otherwise the stall
+    /// is read from the request's JSON, and failing that, worked out from the item types it asks for.
+    /// Null means the search isn't tied to a stall.
+    /// </summary>
+    private static HashSet<int> TargetStalls(QueryItemsRequestData q, byte[] data)
+    {
+        try
+        {
+            var field = q.stallType;
+            if (field != null && field.HasValue) return new HashSet<int> { (int)field.Value };
+        }
+        catch (Exception ex) { Mod.Log.Warning($"Reading the request's stall failed: {ex.GetBaseException().Message}"); }
+
+        int? fromJson = StallFromJson(data);
+        if (fromJson.HasValue) return new HashSet<int> { fromJson.Value };
+
+        var itemTypes = q.ItemTypes;
+        if (itemTypes == null || itemTypes.Length == 0) return null;
+        var wanted = itemTypes.ToHashSet();
+        var stalls = new HashSet<int>();
+        foreach (BazaarStallType stall in Enum.GetValues(typeof(BazaarStallType)))
+        {
+            var baseTypes = stall.GetStallBaseTypes();
+            if (baseTypes != null && baseTypes.Any(wanted.Contains)) stalls.Add((int)stall);
+        }
+        return stalls.Count > 0 ? stalls : null;
+    }
+
+    private static int? StallFromJson(byte[] data)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(data);
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (!prop.Name.Equals("stallType", StringComparison.OrdinalIgnoreCase)) continue;
+                if (prop.Value.ValueKind == System.Text.Json.JsonValueKind.Number) return prop.Value.GetInt32();
+                if (prop.Value.ValueKind == System.Text.Json.JsonValueKind.String && Enum.TryParse<BazaarStallType>(prop.Value.GetString(), true, out var named)) return (int)named;
+            }
+        }
+        catch { /* not JSON; the other ways are tried */ }
+        return null;
+    }
+
+    private static string RequestText(byte[] data)
+    {
+        string text = System.Text.Encoding.UTF8.GetString(data);
+        return text.Length > 400 ? text[..400] + "…" : text;
     }
 
     private static Response QueryPlayer(byte[] data, Func<StoredListing, bool> which)
