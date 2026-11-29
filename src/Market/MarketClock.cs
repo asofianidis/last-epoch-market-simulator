@@ -32,18 +32,24 @@ internal static class MarketClock
     {
         if (!Mod.Active) return;
 
-        if (MarketStore.PendingCatchUpHours > 0)
-        {
-            double away = MarketStore.PendingCatchUpHours;
-            MarketStore.PendingCatchUpHours = 0;
-            Advance(away);
-        }
+        // Stocking can run anywhere a generator exists, but the market's clock (sales and their
+        // notifications) waits until a character is in the world, not the login or character screens.
+        bool inWorld = Il2Cpp.PlayerFinder.getPlayerActor() != null;
 
         try { NpcMarket.BackgroundStock(); }
         catch (Exception ex)
         {
             Mod.Log.Error($"Background stocking failed, retrying in 30 seconds: {ex}");
             NpcMarket.PauseBackground();
+        }
+
+        if (!inWorld) return;
+
+        if (MarketStore.PendingCatchUpHours > 0)
+        {
+            double away = MarketStore.PendingCatchUpHours;
+            MarketStore.PendingCatchUpHours = 0;
+            Advance(away);
         }
 
         _sinceTick += Time.unscaledDeltaTime;

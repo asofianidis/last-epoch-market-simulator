@@ -136,3 +136,29 @@ internal static class BazaarUiGoldPatch
         }
     }
 }
+
+/// <summary>
+/// After a redeem, the game refreshes the "items sold" counter, and offline that crashed the game natively
+/// (the step-by-step log stopped at exactly this call). Offline the simulated answer arrives instantly, so the
+/// refresh ran inside the redeem button's own call chain; online it runs on a later frame, after the server's
+/// reply. Offline, the refresh is moved to the next frame.
+/// </summary>
+[HarmonyPatch(typeof(BazaarItemsToRedeemUI), nameof(BazaarItemsToRedeemUI.ForceUpdate))]
+internal static class DeferRedeemCounterPatch
+{
+    private static bool _running;
+
+    private static bool Prefix(BazaarItemsToRedeemUI __instance)
+    {
+        if (!Mod.Active || _running) return true;
+        var counter = __instance;
+        Deferred.Enqueue("refresh the sold-items counter", () =>
+        {
+            if (counter == null) return;
+            _running = true;
+            try { counter.ForceUpdate(); }
+            finally { _running = false; }
+        });
+        return false;
+    }
+}
