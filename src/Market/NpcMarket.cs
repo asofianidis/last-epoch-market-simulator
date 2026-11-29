@@ -22,13 +22,20 @@ internal static class NpcMarket
         int missing = Settings.StallSize - Count(stall);
         if (missing <= 0) return;
 
-        int added = 0, misses = 0;
+        int added = 0, misses = 0, noItem = 0, wrongStall = 0;
+        string lastWrong = "";
         while (added < missing && misses < missing * MaxAttemptsPerItem)
         {
-            var listing = TryCreate(stall);
+            var listing = TryCreate(stall, out int rolledStall);
             if (listing == null)
             {
                 misses++;
+                if (rolledStall == NoItem) noItem++;
+                else
+                {
+                    wrongStall++;
+                    lastWrong = rolledStall >= 0 ? ((BazaarStallType)rolledStall).ToString() : "none";
+                }
                 continue;
             }
             MarketStore.Data.Listings.Add(listing);
@@ -40,15 +47,24 @@ internal static class NpcMarket
             MarketStore.MarkDirty();
             Mod.FirstUse("Restock", $"{stall}: {added} new listings");
         }
-        if (added < missing) Mod.Log.Warning($"Stall {stall}: only {added} of {missing} items could be rolled.");
+        if (added < missing)
+        {
+            string generator = Il2Cpp.GenerateItems.instance == null ? "missing" : "found";
+            Mod.Log.Warning($"Stall {stall}: only {added} of {missing} items could be rolled. " +
+                $"{noItem} rolls gave no item (item generator {generator}), {wrongStall} belonged at another stall (last: {lastWrong}).");
+        }
     }
 
-    private static StoredListing TryCreate(BazaarStallType stall)
+    private const int NoItem = -2;
+
+    private static StoredListing TryCreate(BazaarStallType stall, out int rolledStall)
     {
+        rolledStall = NoItem;
         var item = GameAccess.RollStallItem(stall, Rng);
         if (item == null) return null;
 
         var facts = GameAccess.ReadFacts(item);
+        rolledStall = facts.Stall;
         // The generator can roll something that belongs at a neighbouring stall, such as a generic idol.
         if (facts.Stall != (int)stall) return null;
 

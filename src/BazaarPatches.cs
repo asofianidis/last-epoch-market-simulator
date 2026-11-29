@@ -58,12 +58,11 @@ internal static class BazaarPanelOpenPatch
             BazaarServer.EnsureClientService();
 
             step = "stall";
-            var stall = new Il2CppSystem.Nullable<BazaarStallType>();
-            if (data != null)
-            {
-                var requested = data.StallType;
-                if (requested != null && requested.HasValue) stall = new Il2CppSystem.Nullable<BazaarStallType>(requested.Value);
-            }
+            // Read from memory: the interop property garbles Nullable values (see Interop).
+            int? requested = Interop.ReadNullableField<int>(data, "<StallType>k__BackingField");
+            var stall = requested.HasValue
+                ? new Il2CppSystem.Nullable<BazaarStallType>((BazaarStallType)requested.Value)
+                : new Il2CppSystem.Nullable<BazaarStallType>();
 
             step = "ui";
             var ui = __instance.BazaarUI ?? __instance.GetComponentInChildren<BazaarUI>(true);
@@ -76,7 +75,7 @@ internal static class BazaarPanelOpenPatch
             step = "configure";
             ui.Configure(stall);
             Mod.FirstUse("BazaarPanel", "opened offline");
-            Mod.Log.Msg($"Bazaar opened offline at {(stall.HasValue ? stall.Value.ToString() : "no stall")}.");
+            Mod.Log.Msg($"Bazaar opened offline at {(requested.HasValue ? ((BazaarStallType)requested.Value).ToString() : "no stall")}.");
             return false;
         }
         catch (Exception ex)

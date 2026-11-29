@@ -82,10 +82,10 @@ internal static class BazaarServer
 
     private static Response QueryMarket(byte[] data)
     {
-        var q = data.Length > 0 ? QueryItemsRequestData.FromByteArray(data) : null;
+        var q = Requests.Parse<SearchRequest>(data);
         if (q == null) return Fail(BazaarOperationError.SERVICE_ERROR);
 
-        var stalls = TargetStalls(q, data);
+        var stalls = TargetStalls(q);
         if (stalls != null)
         {
             foreach (int stall in stalls) NpcMarket.Restock((BazaarStallType)stall);
@@ -98,7 +98,7 @@ internal static class BazaarServer
         if (_queriesLogged < QueriesToLog || page.TotalListings == 0)
         {
             _queriesLogged++;
-            Mod.Log.Msg($"Search at {stallText}: {page.TotalListings} results. Request: {RequestText(data)}");
+            Mod.Log.Msg($"Search at {stallText}: {page.TotalListings} results. Request: {Requests.Text(data)}");
         }
         return Ok(Pack(page));
     }
@@ -107,25 +107,15 @@ internal static class BazaarServer
     private static int _queriesLogged;
 
     /// <summary>
-    /// The stalls a search is for. The request's stallType field is used when present; otherwise the stall
-    /// is read from the request's JSON, and failing that, worked out from the item types it asks for.
+    /// The stalls a search is for: its stallType, or failing that, every stall selling the item types it asks for.
     /// Null means the search isn't tied to a stall.
     /// </summary>
-    private static HashSet<int> TargetStalls(QueryItemsRequestData q, byte[] data)
+    private static HashSet<int> TargetStalls(SearchRequest q)
     {
-        try
-        {
-            var field = q.stallType;
-            if (field != null && field.HasValue) return new HashSet<int> { (int)field.Value };
-        }
-        catch (Exception ex) { Mod.Log.Warning($"Reading the request's stall failed: {ex.GetBaseException().Message}"); }
+        if (q.StallType.HasValue) return new HashSet<int> { q.StallType.Value };
+        if (q.ItemTypes is not { Length: > 0 }) return null;
 
-        int? fromJson = StallFromJson(data);
-        if (fromJson.HasValue) return new HashSet<int> { fromJson.Value };
-
-        var itemTypes = q.ItemTypes;
-        if (itemTypes == null || itemTypes.Length == 0) return null;
-        var wanted = itemTypes.ToHashSet();
+        var wanted = q.ItemTypes.ToHashSet();
         var stalls = new HashSet<int>();
         foreach (BazaarStallType stall in Enum.GetValues(typeof(BazaarStallType)))
         {
@@ -135,31 +125,11 @@ internal static class BazaarServer
         return stalls.Count > 0 ? stalls : null;
     }
 
-    private static int? StallFromJson(byte[] data)
-    {
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(data);
-            foreach (var prop in doc.RootElement.EnumerateObject())
-            {
-                if (!prop.Name.Equals("stallType", StringComparison.OrdinalIgnoreCase)) continue;
-                if (prop.Value.ValueKind == System.Text.Json.JsonValueKind.Number) return prop.Value.GetInt32();
-                if (prop.Value.ValueKind == System.Text.Json.JsonValueKind.String && Enum.TryParse<BazaarStallType>(prop.Value.GetString(), true, out var named)) return (int)named;
-            }
-        }
-        catch { /* not JSON; the other ways are tried */ }
-        return null;
-    }
-
-    private static string RequestText(byte[] data)
-    {
-        string text = System.Text.Encoding.UTF8.GetString(data);
-        return text.Length > 400 ? text[..400] + "…" : text;
-    }
-
+    /// <summary>Your listings and sales are shown whole, newest first: only the page and sorting are used.</summary>
     private static Response QueryPlayer(byte[] data, Func<StoredListing, bool> which)
     {
-        var q = data.Length > 0 ? QueryItemsRequestData.FromByteArray(data) : new QueryItemsRequestData(new Il2CppSystem.Nullable<int>(), new Il2CppSystem.Nullable<BazaarStallType>(), 100);
+        var parsed = Requests.Parse<SearchRequest>(data);
+        var q = new SearchRequest { Page = parsed?.Page, PageSize = parsed?.PageSize, Sorting = parsed?.Sorting };
         var page = QueryEngine.Run(MarketStore.Player.Where(which), q);
         return Ok(Pack(page));
     }
@@ -205,14 +175,15 @@ internal static class BazaarServer
 
     private static Response List(byte[] data)
     {
-        var request = ListItemRequestRequestData.FromByteArray(data);
+        var request = Requests.Parse<ListRequest>(data);
         if (request == null) return Fail(BazaarOperationError.LISTING_FAILED_GENERIC);
+        Mod.FirstUse("ListRequest", Requests.Text(data));
 
         var mg = GameAccess.MerchantsGuild();
         if (mg == null) return Fail(BazaarOperationError.NOT_A_MEMBER);
         if (!GameAccess.TryGetItemToList(out var container, out var item)) return Fail(BazaarOperationError.NO_ITEM_TO_LIST);
-        if (request.listingPrice <= 0) return Fail(BazaarOperationError.ITEM_PRICE_BELOW_ZERO);
-        if (request.listingPrice < BazaarConstants.MIN_BAZAAR_LISTING_PRICE || request.listingPrice > BazaarConstants.MAX_BAZAAR_LISTING_PRICE)
+        if (request.ListingPrice <= 0) return Fail(BazaarOperationError.ITEM_PRICE_BELOW_ZERO);
+        if (request.ListingPrice < BazaarConstants.MIN_BAZAAR_LISTING_PRICE || request.ListingPrice > BazaarConstants.MAX_BAZAAR_LISTING_PRICE)
             return Fail(BazaarOperationError.LISTING_FAILED_GENERIC);
         if (item.IsItemExcludedFromTradingAndGifting || item.AlwaysUntradeable) return Fail(BazaarOperationError.LISTING_FAILED_FORBIDDEN_ITEM);
 
@@ -234,8 +205,8 @@ internal static class BazaarServer
             Version = System.Guid.NewGuid(),
             Item = Convert.ToBase64String(bytes),
             Facts = facts,
-            Price = request.listingPrice,
-            OriginalPrice = request.listingPrice,
+            Price = request.ListingPrice,
+            OriginalPrice = request.ListingPrice,
             FavorBuyCost = BazaarItemRarityHelper.GetFavorBuyPrice(unpacked),
             PlayerOwned = true,
             State = (int)BazaarItemState.Unsold,
@@ -243,12 +214,12 @@ internal static class BazaarServer
             ListedAtMarketHour = MarketStore.Data.MarketHour,
         };
 
-        if (request.HasAllPriceLoweringParameters() && request.IsLoweringRequestValid())
+        if (request.HasPriceLowering)
         {
-            listing.LowerType = (int)request.LowerAmountType.Value;
+            listing.LowerType = request.LowerAmountType.Value;
             listing.LowerAmount = request.LowerAmount.Value;
-            listing.LowerFrequency = (int)request.LowerFrequency.Value;
-            listing.FloorPrice = BazaarConstants.ClampFloorPrice(request.listingPrice, request.FloorPrice.Value);
+            listing.LowerFrequency = request.LowerFrequency.Value;
+            listing.FloorPrice = BazaarConstants.ClampFloorPrice(request.ListingPrice, request.FloorPrice ?? 0);
         }
 
         MarketStore.Data.Listings.Add(listing);

@@ -75,8 +75,7 @@ internal static class GameAccess
             SealedPrimordial = item.hasSealedPrimordialAffix,
         };
 
-        var stall = BazaarStallTypeExtensions.GetStallTypeForItem(item);
-        facts.Stall = stall.HasValue ? (int)stall.Value : -1;
+        facts.Stall = StallFor(item);
 
         var affixes = item.affixes;
         if (affixes != null)
@@ -97,6 +96,43 @@ internal static class GameAccess
 
         try { facts.Name = item.FullName ?? ""; } catch { facts.Name = ""; }
         return facts;
+    }
+
+    private static Dictionary<BazaarStallType, HashSet<int>> _stallBaseTypes;
+
+    /// <summary>
+    /// The stall an item is sold at, or -1. The game's GetStallTypeForItem returns a Nullable, which the
+    /// interop garbles (see Interop), so the stall is found from each stall's base types instead. Idols are
+    /// sold at more than one stall (generic and class idols), so the game decides between those.
+    /// </summary>
+    internal static int StallFor(ItemData item)
+    {
+        if (_stallBaseTypes == null)
+        {
+            var map = new Dictionary<BazaarStallType, HashSet<int>>();
+            foreach (BazaarStallType stall in Enum.GetValues(typeof(BazaarStallType)))
+            {
+                var types = stall.GetStallBaseTypes();
+                map[stall] = types != null ? types.ToHashSet() : new HashSet<int>();
+            }
+            _stallBaseTypes = map;
+        }
+
+        var candidates = _stallBaseTypes.Where(kv => kv.Value.Contains(item.itemType)).Select(kv => kv.Key).ToList();
+        if (candidates.Count == 1) return (int)candidates[0];
+        if (candidates.Count == 0) return -1;
+
+        var searchable = candidates.Where(s => SafeCanSearch(s, item)).ToList();
+        if (searchable.Count == 0) return (int)candidates[0];
+        // A class idol also shows at the generic idol stall; it belongs at its class's stall.
+        var specific = searchable.FirstOrDefault(s => s.IsClassIdolStall());
+        return searchable.Count > 1 && searchable.Any(s => s.IsClassIdolStall()) ? (int)specific : (int)searchable[0];
+    }
+
+    private static bool SafeCanSearch(BazaarStallType stall, ItemData item)
+    {
+        try { return stall.CanSearchItemAtStall(item); }
+        catch { return false; }
     }
 
     /// <summary>The item in the Bazaar's "list an item" slot, with its container.</summary>
